@@ -1,14 +1,14 @@
 {
   "id": "carplay-map",
   "kind": "tool",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "title": "CarPlay Map Cluster",
-  "description": "Зеркало карты из CarPlay Dashboard на приборной панели iDrive 7. Экспериментальная служба, 6 кадров/с.",
+  "description": "Яндекс Навигатор на приборке iDrive 7. Автовыбор между CarPlay с виджетами и картой на весь экран. Экспериментальная версия для стандартной жёлтой стрелки.",
   "files": [
     {
       "path": "carplay-map-cluster.js",
       "mode": "0755",
-      "sha256": "f4f92f5f2bd3b1127018a3189575847f6acf27c739cefc7b8304fd18daa47dcc"
+      "sha256": "dc2359272f7cfc248e78860364eba1a821b10c95b8651c84d69b9043f8fd244a"
     },
     {
       "path": "cluster_render_client.js",

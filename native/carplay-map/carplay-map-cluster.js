@@ -12,13 +12,8 @@
  *    screenOwner = PROJECTED (CarPlay na frente); em NATIVE (menu BMW) esconde o
  *    layer e o mapa stock do BMW volta. (--no-gate = sempre ligado, como v1.)
  *
- * v3:
- *  - GATE DE FORMATO: só espelha quando o CarPlay está no layout "Dashboard"
- *    (mapa à esquerda + coluna de cards à direita). Dois testes: (1) meio colorido = mapa;
- *    (2) cor na direita CONCENTRADA, não espalhada (grade de células) = cards, não mapa.
- *    Rejeita mapa em tela cheia (cor espalhada na direita) e telas sem mapa (meio sem cor).
- *    Robusto a música/capa e a mapa sem rota. --no-require-format desliga. --calibrate afere.
- *
+ * G05 0.3.0: automatic Dashboard/fullscreen Yandex map selection at 1920x720.
+ * The layout detector is heuristic. Unknown layouts hide the map.
  * Fluxo por quadro (quando CarPlay na frente):
  *   winston-grabber -s center -n1 <tmp>.rgb  -> RGBA 1920x720
  *     -> crop da região do mapa -> escala p/ 1088x480 -> cr.pixels() no target 'map'
@@ -204,6 +199,77 @@ function detectDashboard(img, f) {
     return { dashboard: satMap >= f.tMap && cells <= f.tCells, satMap: satMap, cells: cells, ncells: f.cols * f.rows };
 }
 /* img (rgb/rgba/bgra) -> RGBA reto (p/ salvar com encodePNG em --calibrate/debug) */
+// G05 0.3.0: the standard yellow Yandex pointer can rotate. Look for an
+// isolated, roughly triangular connected component, not just a bright screen.
+function pointer(img) {
+    if (img.width !== 1920 || img.height !== 720) return null;
+    const W=340, H=170, grid=new Uint8Array(W*H), rgb=[0,0,0];
+    for(let j=0;j<H;j++) for(let i=0;i<W;i++) {
+        readRGB(img,420+i*3,195+j*3,rgb);
+        const r=rgb[0],g=rgb[1],b=rgb[2];
+        if(r>=195 && g>=116 && g<=r+5 && b<130 && r-b>115 && g-b>60) grid[j*W+i]=1;
+    }
+    const queue=new Int32Array(W*H);
+    let found=null;
+    for(let k=0;k<grid.length;k++) {
+        if(!grid[k]) continue;
+        grid[k]=0; queue[0]=k;
+        let n=1,x0=W,x1=0,y0=H,y1=0;
+        for(let i=0;i<n;i++) {
+            const v=queue[i],x=v%W,y=(v/W)|0;
+            x0=Math.min(x,x0);x1=Math.max(x,x1);y0=Math.min(y,y0);y1=Math.max(y,y1);
+            for(let yy=Math.max(0,y-1);yy<=Math.min(H-1,y+1);yy++)
+                for(let xx=Math.max(0,x-1);xx<=Math.min(W-1,x+1);xx++){
+                    const u=yy*W+xx;
+                    if(grid[u]) {grid[u]=0;queue[n++]=u;}
+                }
+        }
+        const w=x1-x0+1,h=y1-y0+1,fill=n/(w*h);
+        if(!x0||!y0||x1===W-1||y1===H-1||n<45||w<11||h<11||w>46||h>46||
+            w/h<0.56||w/h>1.8||fill<0.24||fill>0.71) continue;
+        function far(p) {
+            let best=-1,point;
+            for(let i=0;i<n;i++) {
+                const x=queue[i]%W,y=(queue[i]/W)|0;
+                const d=(x-p.x)*(x-p.x)+(y-p.y)*(y-p.y);
+                if(d>best){best=d;point={x:x,y:y};}
+            }
+            return point;
+        }
+        const a=far({x:(x0+x1)/2,y:(y0+y1)/2}),b=far(a);
+        let high=0,low=0,sumX=0,sumY=0;
+        for(let i=0;i<n;i++) {
+            sumX+=queue[i]%W; sumY+=(queue[i]/W)|0;
+            const cross=(b.x-a.x)*(((queue[i]/W)|0)-a.y)-(b.y-a.y)*(queue[i]%W-a.x);
+            high=Math.max(high,cross);low=Math.min(low,cross);
+        }
+        if(Math.max(high,-low)<1.25*n || Math.min(high,-low)>0.42*n) continue;
+        if(found) return null;
+        found={x:Math.round(420+3*sumX/n),y:Math.round(195+3*sumY/n)};
+    }
+    return found;
+}
+function layout(img,fmt) {
+    const p=pointer(img);
+    if(!p) return null;
+    const d=detectDashboard(img,fmt);
+    if(p.x<835) {
+        if(!d.dashboard || p.x<505) return null;
+        return {name:'dashboard',crop:{x:160,y:Math.max(0,Math.min(270,p.y-351)),w:1020,h:450}};
+    }
+    if(d.satMap<fmt.tMap || d.cells<9 || p.x>1340) return null;
+    return {name:'fullscreen',crop:{x:p.x-510,y:Math.max(0,Math.min(270,p.y-351)),w:1020,h:450}};
+}
+function stableLayout() {
+    let prev=null;
+    return function(next) {
+        const ok=prev && next && prev.name===next.name &&
+            Math.abs(prev.crop.x-next.crop.x)<48 && Math.abs(prev.crop.y-next.crop.y)<48;
+        prev=next;
+        return ok?next:null;
+    };
+}
+
 function toRGBA(img) {
     const out = Buffer.alloc(img.width * img.height * 4), px = [0, 0, 0];
     for (let y = 0; y < img.height; y++) for (let x = 0; x < img.width; x++) {
@@ -407,8 +473,11 @@ function runOffline(a, outW, outH) {
     const buf = fs.readFileSync(a.infile);
     const img = /\.png$/i.test(a.infile) ? decodePNG(buf) : readRaw(buf, a.capW, a.capH, a.order);
     log('offline: ' + img.width + 'x' + img.height + ' (' + (img.bgr ? 'bgra' : 'rgb/rgba') + ', modo ' + a.mode + ') de ' + a.infile);
-    const df = detectDashboard(img, a.fmt);
-    log('offline formato: satMeio=' + df.satMap.toFixed(1) + '% células=' + df.cells + '/' + df.ncells + ' (satTh=' + a.fmt.satTh + ', tMap=' + a.fmt.tMap + ' tCells=' + a.fmt.tCells + ') -> ' + (df.dashboard ? 'DASHBOARD (espelha)' : 'NÃO-dashboard (esconde)'));
+    if(a.requireFormat) {
+        const picked=layout(img,a.fmt);
+        if(!picked){log('No supported map'); return;}
+        log(picked.name); a.crop=picked.crop;
+    }
     let rgba;
     if (a.mode === 'video') rgba = yuvAtlasToRGBA(processToYUV(img, { outW: outW, outH: outH, crop: a.crop, fit: a.fit, scale: a.scale }), outW, outH);
     else rgba = processImage(img, { outW: outW, outH: outH, crop: a.crop, fit: a.fit, scale: a.scale }).rgba;
@@ -450,23 +519,33 @@ function main() {
     if (!ref) { console.error(a.mode + ' layer recusado'); process.exit(1); }
     log('alvo ' + a.target + ' ' + outW + 'x' + outH + ' (' + a.mode + '), crop ' + [a.crop.x, a.crop.y, a.crop.w, a.crop.h].join(',') +
         ', fit ' + a.fit + '/' + a.scale + ', captura ' + a.capture + '(' + a.order + '), ' + a.fps + ' fps, gate ' + (a.gate ? 'on' : 'OFF') + (a.requireGuidance ? ' (só navegando)' : '') +
-        ', formato ' + (a.requireFormat ? 'Dashboard (meio>=' + a.fmt.tMap + '% células<=' + a.fmt.tCells + ')' : 'OFF'));
+        ', formato ' + (a.requireFormat ? 'Yandex auto (meio>=' + a.fmt.tMap + '% células<=' + a.fmt.tCells + ')' : 'OFF'));
     cr.connect();
 
     const ctlState = { masterEnabled: true };
+    const choose=stableLayout();
+    let epoch=0, watchdog, fmtState=null;
+    let stopped=false, frames=0, t0=Date.now(), shownState=null;
     let hub = null;
-    const gate = a.gate ? startGate(a.gateInitial !== 'menu', log, (front, o) => { log('>> screenOwner=' + o + ' -> ' + (front ? 'MOSTRAR mapa' : 'ESCONDER (mapa stock volta)')); if (hub) hub.status(); })
+    function hideMap() {
+        clearTimeout(watchdog);
+        choose(null);
+        apply(false);
+        if(fmtState!==false){fmtState=false;if(hub)hub.status();}
+    }
+    function expire() {epoch++;hideMap();}
+    const gate = a.gate ? startGate(a.gateInitial !== 'menu', log, (front, o) => { if(!front)expire(); log('>> screenOwner=' + o + ' -> ' + (front ? 'MOSTRAR mapa' : 'ESCONDER (mapa stock volta)')); if (hub) hub.status(); })
         : { front: true, ok: false };
-    let fmtState = null; /* null = ainda não capturou; true = Dashboard; false = outro formato */
+
     function ctlStatus() {
         const fmtOk = !a.requireFormat || fmtState === true;
         const mirror = ctlState.masterEnabled && gate.front && (!a.requireGuidance || gate.guidance !== false) && fmtOk;
         return { ev: 'status', state: !ctlState.masterEnabled ? 'off' : (mirror ? 'on' : 'standby'),
             enabled: ctlState.masterEnabled, carplay: !!gate.front, guidance: gate.guidance, format: fmtState };
     }
-    hub = a.control ? startControl(a.ctlSock, ctlStatus, (cmd) => { if (cmd === 'enable') ctlState.masterEnabled = true; else if (cmd === 'disable') ctlState.masterEnabled = false; log('>> controle: ' + cmd); }, log) : null;
+    hub = a.control ? startControl(a.ctlSock, ctlStatus, (cmd) => { if (cmd === 'enable') ctlState.masterEnabled = true; else if (cmd === 'disable') {ctlState.masterEnabled = false; expire();} log('>> controle: ' + cmd); }, log) : null;
 
-    let stopped = false, frames = 0, t0 = Date.now(), shownState = null;
+
     function apply(want) {
         if (want && shownState !== true) { cr.set(ref, { visible: true }); shownState = true; }
         else if (!want && shownState !== false) { cr.set(ref, { visible: false }); shownState = false; }
@@ -476,44 +555,54 @@ function main() {
         if (stopped) return;
         /* base: ligado + CarPlay na frente (+ navegando, se exigido). Sem isso, nem captura. */
         const base = ctlState.masterEnabled && gate.front && (!a.requireGuidance || gate.guidance !== false);
-        if (!base) { apply(false); setTimeout(tick, 400); return; }
-        const t = Date.now();
+        if (!base) { hideMap(); setTimeout(tick, 400); return; }
+        const t=Date.now(), token=epoch;
         grab(a, (err, img) => {
-            if (err) { log('captura falhou: ' + (err.message || err)); apply(false); if (a.once) return endOnce(); return setTimeout(tick, 500); }
-            /* gate de formato: só mostra no layout Dashboard (mapa à esq + cards cinza à dir) */
-            if (a.requireFormat) {
-                const d = detectDashboard(img, a.fmt);
-                if (d.dashboard !== fmtState) {
-                    fmtState = d.dashboard;
-                    log('>> formato ' + (d.dashboard ? 'Dashboard' : 'outro') + ' (meio ' + d.satMap.toFixed(1) + '% / células ' + d.cells + '/' + d.ncells + ') -> ' + (d.dashboard ? 'MOSTRAR mapa' : 'ESCONDER (mapa stock volta)'));
-                    if (hub) hub.status();
-                }
-                if (!d.dashboard) { apply(false); if (a.once) return endOnce(); return setTimeout(tick, a.fmtInterval); }
+            if(stopped)return;
+            if(err || token!==epoch || !gate.front || !ctlState.masterEnabled ||
+               (a.requireGuidance && gate.guidance===false) || Date.now()-t>950) {
+                hideMap(); if(a.once)return endOnce(); return setTimeout(tick,350);
             }
-            apply(true);
+            if(a.requireFormat) {
+                const candidate=layout(img,a.fmt);
+                const picked=a.once?candidate:choose(candidate);
+                if(!picked) {
+                    clearTimeout(watchdog); apply(false);
+                    if(fmtState!==false){fmtState=false;if(hub)hub.status();}
+                    if(a.once)return endOnce();
+                    return setTimeout(tick,170);
+                }
+                a.crop=picked.crop;
+            }
             try {
                 if (a.mode === 'video') {
                     const atlas = processToYUV(img, { outW: outW, outH: outH, crop: a.crop, fit: a.fit, scale: a.scale });
-                    cr.frame(ref, atlas, frames); frames++;
+                    if(!cr.frame(ref, atlas, frames)) throw new Error('frame rejected');
+                    frames++;
                     if (a.save && frames === 1) fs.writeFileSync(a.save, encodePNG(yuvAtlasToRGBA(atlas, outW, outH), outW, outH));
                 } else {
                     const o = processImage(img, { outW: outW, outH: outH, crop: a.crop, fit: a.fit, scale: a.scale });
-                    cr.pixels(ref, null, o.rgba); frames++;
+                    if(!cr.pixels(ref, null, o.rgba)) throw new Error('pixels rejected');
+                    frames++;
                     if (a.save && frames === 1) fs.writeFileSync(a.save, encodePNG(o.rgba, outW, outH));
                 }
+                apply(true);
+                clearTimeout(watchdog);
+                watchdog=setTimeout(expire,1000);
+                if(fmtState!==true){fmtState=true;if(hub)hub.status();}
                 if (a.verbose || frames % Math.max(1, Math.round(a.fps * 10)) === 0)
                     log('frame ' + frames + ' (' + img.width + 'x' + img.height + '->' + outW + 'x' + outH + ', ' + (Date.now() - t) + ' ms, ' + (frames / ((Date.now() - t0) / 1000)).toFixed(1) + ' fps)');
-            } catch (e) { log('processamento falhou: ' + e.message); }
+            } catch (e) { hideMap(); log('processamento falhou: ' + e.message); }
             if (a.once) return endOnce();
             setTimeout(tick, Math.max(0, a.interval - (Date.now() - t)));
         });
     }
     tick();
 
-    const end = () => { stopped = true; try { cr.set(ref, { visible: false }); } catch (e) {} cr.close(); setTimeout(() => process.exit(0), 150); };
+    const end = () => { stopped = true; clearTimeout(watchdog); try { cr.set(ref, { visible: false }); } catch (e) {} cr.close(); setTimeout(() => process.exit(0), 150); };
     process.on('SIGINT', end);
     process.on('SIGTERM', end);
 }
 
 if (require.main === module) main();
-module.exports = { decodePNG, encodePNG, readRaw, processImage, detectDashboard, satPct };
+module.exports = { layout, stableLayout, parseArgs, sourceRect, processToYUV, decodePNG, encodePNG, readRaw, processImage, detectDashboard, satPct };
