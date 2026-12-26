@@ -1,14 +1,14 @@
 {
   "id": "carplay-map",
   "kind": "tool",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "title": "CarPlay Map Cluster",
-  "description": "Яндекс Навигатор на приборке iDrive 7. Автовыбор между CarPlay с виджетами и картой на весь экран. Экспериментальная версия для стандартной жёлтой стрелки.",
+  "description": "G05 • Проверка на стоянке. Зеркало видимой карты Яндекса, масштаб и положение. Отдельный тест вывода 30 с без навигации.",
   "files": [
     {
       "path": "carplay-map-cluster.js",
       "mode": "0755",
-      "sha256": "dc2359272f7cfc248e78860364eba1a821b10c95b8651c84d69b9043f8fd244a"
+      "sha256": "3e364b2ba852f2fd16bee5aca59cff98d2abda21101d0d303c8d021dff158747"
     },
     {
       "path": "cluster_render_client.js",

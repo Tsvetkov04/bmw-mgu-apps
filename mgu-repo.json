@@ -6,7 +6,7 @@
       "kind": "tool",
       "path": "native/carplay-map",
       "title": "CarPlay Map Cluster",
-      "description": "Яндекс Навигатор на приборке iDrive 7. Автовыбор между CarPlay с виджетами и картой на весь экран. Экспериментальная версия для стандартной жёлтой стрелки.",
+      "description": "G05 • Проверка на стоянке. Зеркало видимой карты Яндекса, масштаб и положение. Отдельный тест вывода 30 с без навигации.",
       "requires": {
         "mgu-deploy": "0.6.3",
         "cluster-render": "0.2.1"
@@ -22,9 +22,9 @@
       "path": "apps/carplay_map_toggle",
       "build": "unit",
       "title": "Карта на приборке",
-      "description": "Включение и выключение зеркала карты CarPlay.",
+      "description": "Карта G05. Управление масштабом и стрелкой, тест приборки и история распознавания.",
       "requires": {
-        "carplay-map": "0.2.1"
+        "carplay-map": "0.4.0"
       },
       "uninstallable": true,
       "mguHmi": [

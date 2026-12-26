@@ -485,6 +485,36 @@ function runOffline(a, outW, outH) {
     log('offline: gravado ' + outW + 'x' + outH + ' -> ' + (a.save || 'preview.png'));
 }
 
+// G05: no map or navigation symbols in the parking test. Only use the map layer.
+function testAtlas(seconds) {
+    const w=1088, h=480, buf=Buffer.alloc(w*h*3/2,128);
+    buf.fill(26,0,w*h);
+    function rect(x,y,width,height,v) {
+        for(let i=y;i<y+height;i++)buf.fill(v,i*w+x,i*w+x+width);
+    }
+    const glyphs={
+        T:'11111001000010000100001000010000100',E:'11111100001000011110100001000011111',
+        S:'11111100001000011111000010000111111',
+        0:'11111100011000110001100011000111111',1:'00100011000010000100001000010001110',
+        2:'11111000010000111111100001000011111',3:'11111000010000101111000010000111111',
+        4:'10001100011000111111000010000100001',5:'11111100001000011111000010000111111',
+        6:'11111100001000011111100011000111111',7:'11111000010001000100001000010000100',
+        8:'11111100011000111111100011000111111',9:'11111100011000111111000010000111111'
+    };
+    const text='TEST '+('0'+Math.ceil(seconds)).slice(-2);
+    for(let i=0;i<text.length;i++) {
+        const bits=glyphs[text[i]]||'';
+        for(let j=0;j<bits.length;j++)if(bits[j]==='1')rect(298+i*72+j%5*12,181+Math.floor(j/5)*12,11,11,218);
+    }
+    rect(298,299,492,9,65);
+    rect(298,299,Math.floor(seconds*492/30),9,204);
+    return buf;
+}
+function tuneCrop(crop,zoom,lift) {
+    const w=zoom?816:1020, h=zoom?360:450;
+    return {x:crop.x+(crop.w-w)/2,y:Math.min(720-h,crop.y+Math.round(.78*(crop.h-h))+lift),w:w,h:h};
+}
+
 function main() {
     const a = parseArgs(process.argv.slice(2));
     const [outW, outH] = SIZES[a.target];
@@ -523,6 +553,15 @@ function main() {
     cr.connect();
 
     const ctlState = { masterEnabled: true };
+    let zoom=false,lift=0,testing=false,limit=null,testTimer=null,testFrames=0,lastTest=null;
+    let recent=[],lastEvent='';
+    function record(event){
+        if(lastEvent===event)return;
+        lastEvent=event;
+        recent.push(event);
+        if(recent.length>4)recent.shift();
+        if(hub)hub.status();
+    }
     const choose=stableLayout();
     let epoch=0, watchdog, fmtState=null;
     let stopped=false, frames=0, t0=Date.now(), shownState=null;
@@ -534,17 +573,51 @@ function main() {
         if(fmtState!==false){fmtState=false;if(hub)hub.status();}
     }
     function expire() {epoch++;hideMap();}
-    const gate = a.gate ? startGate(a.gateInitial !== 'menu', log, (front, o) => { if(!front)expire(); log('>> screenOwner=' + o + ' -> ' + (front ? 'MOSTRAR mapa' : 'ESCONDER (mapa stock volta)')); if (hub) hub.status(); })
+    const gate = a.gate ? startGate(a.gateInitial !== 'menu', log, (front, o) => { if(!front && !testing)expire(); log('>> screenOwner=' + o + ' -> ' + (front ? 'MOSTRAR mapa' : 'ESCONDER (mapa stock volta)')); if (hub) hub.status(); })
         : { front: true, ok: false };
 
     function ctlStatus() {
         const fmtOk = !a.requireFormat || fmtState === true;
         const mirror = ctlState.masterEnabled && gate.front && (!a.requireGuidance || gate.guidance !== false) && fmtOk;
         return { ev: 'status', state: !ctlState.masterEnabled ? 'off' : (mirror ? 'on' : 'standby'),
-            enabled: ctlState.masterEnabled, carplay: !!gate.front, guidance: gate.guidance, format: fmtState };
+            enabled: ctlState.masterEnabled, carplay: !!gate.front, guidance: gate.guidance, format: fmtState,
+            g05:4, zoom:zoom, lift:lift, testing:testing, lastTest:lastTest, recent:recent };
     }
-    hub = a.control ? startControl(a.ctlSock, ctlStatus, (cmd) => { if (cmd === 'enable') ctlState.masterEnabled = true; else if (cmd === 'disable') {ctlState.masterEnabled = false; expire();} log('>> controle: ' + cmd); }, log) : null;
-
+    function stopTest(reason) {
+        if(!testing)return;
+        testing=false;
+        clearTimeout(limit); clearTimeout(testTimer);
+        lastTest={frames:testFrames,reason:reason};
+        expire();
+        if(hub)hub.status();
+    }
+    function startTest() {
+        if(testing || a.mode!=='video' || a.target!=='map' || stopped)return;
+        expire(); testing=true; testFrames=0; lastTest=null;
+        const start=process.hrtime();
+        limit=setTimeout(()=>stopTest('done'),30000);
+        function send() {
+            if(!testing || stopped)return;
+            const elapsed=process.hrtime(start);
+            const left=30-elapsed[0]-elapsed[1]/1e9;
+            if(left<=0)return stopTest('done');
+            try {
+                if(!cr.frame(ref,testAtlas(left),frames))return stopTest('error');
+                frames++; testFrames++; apply(true);
+            } catch(e) {return stopTest('error');}
+            testTimer=setTimeout(send,Math.max(a.interval,250));
+        }
+        send();
+    }
+    function command(cmd) {
+        if(cmd==='enable')ctlState.masterEnabled=true;
+        if(cmd==='disable'){ctlState.masterEnabled=false;stopTest('cancel');expire();}
+        if(cmd==='test')startTest();
+        if(cmd==='stopTest')stopTest('cancel');
+        if(cmd==='zoom')zoom=!zoom;
+        if(cmd==='lift')lift=(lift+40)%120;
+    }
+    hub=a.control?startControl(a.ctlSock,ctlStatus,command,log):null;
 
     function apply(want) {
         if (want && shownState !== true) { cr.set(ref, { visible: true }); shownState = true; }
@@ -554,25 +627,29 @@ function main() {
     function tick() {
         if (stopped) return;
         /* base: ligado + CarPlay na frente (+ navegando, se exigido). Sem isso, nem captura. */
+        if(testing){setTimeout(tick,200);return;}
         const base = ctlState.masterEnabled && gate.front && (!a.requireGuidance || gate.guidance !== false);
         if (!base) { hideMap(); setTimeout(tick, 400); return; }
         const t=Date.now(), token=epoch;
         grab(a, (err, img) => {
             if(stopped)return;
-            if(err || token!==epoch || !gate.front || !ctlState.masterEnabled ||
+            if(testing || token!==epoch)return setTimeout(tick,200);
+            if(err || !gate.front || !ctlState.masterEnabled ||
                (a.requireGuidance && gate.guidance===false) || Date.now()-t>950) {
-                hideMap(); if(a.once)return endOnce(); return setTimeout(tick,350);
+                record("сбой"); hideMap(); if(a.once)return endOnce(); return setTimeout(tick,350);
             }
             if(a.requireFormat) {
                 const candidate=layout(img,a.fmt);
                 const picked=a.once?candidate:choose(candidate);
                 if(!picked) {
+                    if(!candidate)record("нет карты");
                     clearTimeout(watchdog); apply(false);
                     if(fmtState!==false){fmtState=false;if(hub)hub.status();}
                     if(a.once)return endOnce();
                     return setTimeout(tick,170);
                 }
-                a.crop=picked.crop;
+                a.crop=tuneCrop(picked.crop,zoom,lift);
+                record(picked.name==='dashboard'?'виджеты':'карта');
             }
             try {
                 if (a.mode === 'video') {
@@ -592,17 +669,17 @@ function main() {
                 if(fmtState!==true){fmtState=true;if(hub)hub.status();}
                 if (a.verbose || frames % Math.max(1, Math.round(a.fps * 10)) === 0)
                     log('frame ' + frames + ' (' + img.width + 'x' + img.height + '->' + outW + 'x' + outH + ', ' + (Date.now() - t) + ' ms, ' + (frames / ((Date.now() - t0) / 1000)).toFixed(1) + ' fps)');
-            } catch (e) { hideMap(); log('processamento falhou: ' + e.message); }
+            } catch (e) { record("сбой"); hideMap(); log('processamento falhou: ' + e.message); }
             if (a.once) return endOnce();
             setTimeout(tick, Math.max(0, a.interval - (Date.now() - t)));
         });
     }
     tick();
 
-    const end = () => { stopped = true; clearTimeout(watchdog); try { cr.set(ref, { visible: false }); } catch (e) {} cr.close(); setTimeout(() => process.exit(0), 150); };
+    const end = () => { stopped = true; stopTest("cancel"); clearTimeout(watchdog); try { cr.set(ref, { visible: false }); } catch (e) {} cr.close(); setTimeout(() => process.exit(0), 150); };
     process.on('SIGINT', end);
     process.on('SIGTERM', end);
 }
 
 if (require.main === module) main();
-module.exports = { layout, stableLayout, parseArgs, sourceRect, processToYUV, decodePNG, encodePNG, readRaw, processImage, detectDashboard, satPct };
+module.exports = { testAtlas,tuneCrop,layout, stableLayout, parseArgs, sourceRect, processToYUV, decodePNG, encodePNG, readRaw, processImage, detectDashboard, satPct };

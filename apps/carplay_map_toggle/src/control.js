@@ -217,6 +217,26 @@ class MapToggleControl extends EventEmitter {
     }
 
     /* ---- rendering ---- */
+    action(key) {
+        const p=this.panel();
+        if(!p.ready)return;
+        if(key==='test')this.ctl.send({cmd:p.testing?'stopTest':'test'});
+        else if(!p.testing && (key==='lift'||key==='zoom'))this.ctl.send({cmd:key});
+    }
+
+    panel() {
+        const s=this.status||{},r=s.lastTest;
+        const ready=!!(this.connected() && s.g05===4);
+        return {ready:ready,testing:!!s.testing,text:{
+            cmZoom:'Масштаб карты · '+(s.zoom?'125 %':'100 %'),
+            cmLift:'Поднять стрелку · '+(s.lift||0)+' пикс.',
+            cmTest:s.testing?'Остановить тест':'Тест на стоянке · 30 с',
+            cmResult:!ready?'Нужна служба 0.4.0':s.testing?'Откройте музыку и следите за TEST':
+                r?({done:'Тест завершён',cancel:'Остановлено',error:'Ошибка вывода'}[r.reason]+' · отправлено в очередь: '+r.frames):'Тест ещё не запускался',
+            cmHistory:'Распознано: '+((s.recent||[]).join(' → ')||'—')
+        }};
+    }
+
     toggleLabel() {
         return this.isOn() ? 'Выключить карту' : 'Включить карту';
     }
@@ -232,6 +252,7 @@ class MapToggleControl extends EventEmitter {
         if (!s) {
             return 'Подключение…';
         }
+        if(s.testing)return 'Тест приборки · без навигации';
         switch (s.state) {
         case 'on':
             return 'Карта выводится на приборную панель';

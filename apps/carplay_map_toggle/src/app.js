@@ -5,7 +5,7 @@
  * CarPlay->cluster producer. It drives the producer entirely from the HMI, so
  * no shell is needed.
  *
- * One LT_State_Wide page: a title, a status line and a single toggle button.
+ * G05 panel: map controls, parking test and recent detection history.
  *   - producer off          -> button "Ligar mapa no cluster"; a press enables
  *   - producer on/standby    -> button "Desligar";             a press disables
  *   - no producer connection -> status "Produtor offline", button disabled
@@ -108,13 +108,16 @@ class CarplayMapToggleApp extends OnlineApp {
         if (!this._state) {
             return Promise.reject(new Error(`uiDescription has no ${STATE_NAME}`));
         }
-        const names = [STATUS_NAME, TOGGLE_NAME];
+        const names = [STATUS_NAME, TOGGLE_NAME,'cmZoom','cmLift','cmTest','cmResult','cmHistory'];
         names.forEach((name) => { this._components[name] = rhmi.getByName(name); });
         const missing = names.filter((name) => !this._components[name]);
         if (missing.length) {
             return Promise.reject(new Error(`uiDescription lacks ${missing.join(', ')}`));
         }
         this._bind(TOGGLE_NAME, () => this._control.toggle());
+        this._bind('cmTest',()=>this._control.action('test'));
+        this._bind('cmZoom',()=>this._control.action('zoom'));
+        this._bind('cmLift',()=>this._control.action('lift'));
         // Presses also arrive as the application's raw 'userEvent'; both paths
         // land in _press, which drops a press delivered twice to one.
         rhmi.on('userEvent', (ev) => {
@@ -265,11 +268,14 @@ class CarplayMapToggleApp extends OnlineApp {
         if (!this._state || this._shutdownPromise) {
             return;
         }
+        const panel=this._control.panel();
+        Object.keys(panel.text).forEach(name=>this._write(name,panel.text[name]));
+        ['cmZoom','cmLift','cmTest'].forEach(name=>this._setEnabled(name,panel.ready && (name==='cmTest'||!panel.testing)));
         this._write(STATUS_NAME, this._control.statusText());
         this._write(TOGGLE_NAME, this._control.toggleLabel());
         /* Never hide the button (ID7 caveat); disable it while the producer is
          * unreachable so a press cannot be lost silently. */
-        this._setEnabled(TOGGLE_NAME, this._control.connected());
+        this._setEnabled(TOGGLE_NAME, this._control.connected() && !panel.testing);
     }
 
     /* ---- shutdown ---- */

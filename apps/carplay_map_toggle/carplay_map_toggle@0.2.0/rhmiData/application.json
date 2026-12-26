@@ -5,7 +5,7 @@
     "type": "OnlineApp",
     "name": "carplay_map_toggle",
     "vendor": "Isaak",
-    "version": "0.1.1",
+    "version": "0.2.0",
     "defaultLanguage": "ru_RU",
     "uiDescriptions": [
       {
