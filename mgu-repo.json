@@ -21,10 +21,10 @@
       "kind": "app",
       "path": "apps/carplay_map_toggle",
       "build": "unit",
-      "title": "Mapa no Cluster",
+      "title": "Карта на приборке",
       "description": "Включение и выключение зеркала карты CarPlay.",
       "requires": {
-        "carplay-map": "0.2.0"
+        "carplay-map": "0.2.1"
       },
       "uninstallable": true,
       "mguHmi": [

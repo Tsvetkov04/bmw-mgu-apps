@@ -1,7 +1,7 @@
 {
   "id": "carplay-map",
   "kind": "tool",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "title": "CarPlay Map Cluster",
   "description": "Зеркало карты из CarPlay Dashboard на приборной панели iDrive 7. Экспериментальная служба, 6 кадров/с.",
   "files": [
@@ -35,7 +35,7 @@
   ],
   "requires": {
     "mgu-deploy": "0.6.3",
-    "cluster-render": "0.2.0"
+    "cluster-render": "0.2.1"
   },
   "mguHmi": [
     "ID7"

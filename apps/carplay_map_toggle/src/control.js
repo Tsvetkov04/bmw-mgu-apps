@@ -23,6 +23,7 @@
  * robertn_waze_cluster/src/waze_cluster_control.js. MapToggleControl drives
  * one of them and renders statusText(), toggleLabel() and the toggle command.
  */
+// 2026-12-26: Russian menu and status labels for G05.
 'use strict';
 
 const EventEmitter = require('events');
@@ -217,29 +218,29 @@ class MapToggleControl extends EventEmitter {
 
     /* ---- rendering ---- */
     toggleLabel() {
-        return this.isOn() ? 'Desligar' : 'Ligar mapa no cluster';
+        return this.isOn() ? 'Выключить карту' : 'Включить карту';
     }
 
     statusText() {
         if (this.ctl.link === 'down') {
-            return 'Conectando…';
+            return 'Подключение…';
         }
         if (!this.connected()) {
-            return 'Produtor offline';
+            return 'Служба карты недоступна';
         }
         const s = this.status;
         if (!s) {
-            return 'Conectando…';
+            return 'Подключение…';
         }
         switch (s.state) {
         case 'on':
-            return 'Ligado (espelhando)';
+            return 'Карта выводится на приборную панель';
         case 'standby':
-            return 'Ligado — aguardando CarPlay';
+            return 'Карта включена. Ожидание CarPlay';
         case 'off':
-            return 'Desligado';
+            return 'Карта выключена';
         default:
-            return s.state ? `Estado: ${s.state}` : 'Conectando…';
+            return s.state ? `Состояние: ${s.state}` : 'Подключение…';
         }
     }
 
